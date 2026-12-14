@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hummingbird</title>
+<meta name="claude:search" content="A 3D room you walk through in the browser, with a life-size hummingbird hovering at eye height. Walk with W A S D or a touch stick, drag to look around, and circle the bird while its wings beat as a blurred fan and it hums. A dim stone room with a glowing window, like a small museum exhibit or a first-person walkthrough.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#eef3ee;--dim:#a9b5ad;--emerald:#1f8a5b;--ruby:#d2253f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0d0f0e;color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+header{position:fixed;left:16px;top:14px;pointer-events:none;text-shadow:0 1px 6px #000a}
+h1{margin:0;font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:800;letter-spacing:-.01em}
+header p{margin:4px 0 0;color:var(--dim);font-size:14px}
+#gate{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#16302499,#0d0f0ef2 70%)}
+#gate div{max-width:440px;padding:24px;text-align:center}
+#gate h2{margin:0 0 8px;font-size:clamp(32px,6vw,52px);line-height:1.05;font-weight:800}
+#gate p{margin:0 0 20px;color:var(--dim)}
+button{font:600 17px Figtree,system-ui,sans-serif;min-height:48px;padding:0 26px;border:0;border-radius:999px;background:var(--ruby);color:#fff;cursor:pointer}
+button:disabled{background:#3b423e;color:var(--dim);cursor:default}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#bar{height:4px;margin:0 auto 18px;width:220px;background:#ffffff1f;border-radius:4px;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:var(--emerald)}
+#keys{position:fixed;right:16px;bottom:14px;color:var(--dim);font-size:13px;text-align:right;pointer-events:none;text-shadow:0 1px 4px #000}
+#stick{position:fixed;left:24px;bottom:24px;width:120px;height:120px;border-radius:50%;border:2px solid #ffffff40;display:none}
+#stick i{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:50%;background:#ffffff59}
+#sound{position:fixed;right:16px;top:14px;min-height:44px;padding:0 16px;font-size:14px;background:#ffffff1f}
+@media (pointer:coarse){#stick{display:block}#keys{display:none}}
+</style>
+</head>
+<body>
+<header><h1>Hummingbird</h1><p>Life size, 53 wingbeats a second</p></header>
+<div id="gate"><div>
+  <h2>Walk around a hovering hummingbird</h2>
+  <p>It hovers at eye height a few steps ahead, darts between spots and turns to look at you. Turn the sound on to hear it hum.</p>
+  <div id="bar"><i></i></div>
+  <button id="go" disabled>Loading the bird…</button>
+</div></div>
+<button id="sound" hidden>Sound on</button>
+<div id="keys">W A S D walk · Shift faster · drag to look · R back to start</div>
+<div id="stick"><i></i></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+{
+const $ = id => document.getElementById(id);
+const PI = Math.PI, TAU = 2 * PI;
+
+// ---- room: metres, y up, the visitor starts looking at the back wall (-z)
+const W = 8, D = 16, H = 5;
+const HOME = new THREE.Vector3(0, 1.6, -3);
+const START = new THREE.Vector3(0, 1.62, -1.6);
+
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0c10);
+const camera = new THREE.PerspectiveCamera(66, 1, 0.02, 100);
+
+const stone = new THREE.MeshStandardMaterial({color: 0xb3aa9a, roughness: 0.85});
+const box = (w, h, d, x, y, z, m) => {const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); scene.add(b); return b};
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({color: 0x8a8378, roughness: 0.32}));
+floor.rotation.x = -PI / 2; scene.add(floor);
+box(W + 1, 0.5, D + 1, 0, H + 0.25, 0, new THREE.MeshStandardMaterial({color: 0x5a5550, roughness: 0.9}));
+box(0.5, H, D, -W / 2 - 0.25, H / 2, 0, stone);
+box(0.5, H, D, W / 2 + 0.25, H / 2, 0, stone);
+box(W + 1, H, 0.5, 0, H / 2, D / 2 + 0.25, stone);
+// back wall with a tall window of daylight
+const win = {w: 1.8, h: 3.2, y: 1.4};
+box((W + 1 - win.w) / 2, H, 0.5, -(win.w + (W + 1 - win.w) / 2) / 2, H / 2, -D / 2 - 0.25, stone);
+box((W + 1 - win.w) / 2, H, 0.5, (win.w + (W + 1 - win.w) / 2) / 2, H / 2, -D / 2 - 0.25, stone);
+box(win.w, win.y, 0.5, 0, win.y / 2, -D / 2 - 0.25, stone);
+box(win.w, H - win.y - win.h, 0.5, 0, win.y + win.h + (H - win.y - win.h) / 2, -D / 2 - 0.25, stone);
+const glass = new THREE.Mesh(new THREE.PlaneGeometry(win.w, win.h), new THREE.MeshBasicMaterial({color: new THREE.Color(1.6, 1.75, 1.9)}));
+glass.position.set(0, win.y + win.h / 2, -D / 2 - 0.4); scene.add(glass);
+const lead = new THREE.MeshStandardMaterial({color: 0x1d1d1d, roughness: 0.6});
+box(0.06, win.h, 0.08, 0, win.y + win.h / 2, -D / 2 - 0.35, lead);
+for (const f of [0.33, 0.66]) box(win.w, 0.05, 0.08, 0, win.y + win.h * f, -D / 2 - 0.35, lead);
+
+scene.add(new THREE.HemisphereLight(0xbfc8d6, 0x3a332b, 0.55));
+const sun = new THREE.DirectionalLight(0xfff2dc, 1.6); sun.position.set(0.4, 3, -8); sun.target.position.set(0, 0, -2); scene.add(sun, sun.target);
+const room = new THREE.PointLight(0xffe2b8, 9, 0, 2); room.position.set(0, H * 0.85, 1.5); scene.add(room);
+const front = new THREE.PointLight(0xfff0dc, 1.6, 2.5, 2); front.position.copy(HOME).add(new THREE.Vector3(0, 0.45, 0.6)); scene.add(front);
+const rear = new THREE.PointLight(0xe8ecff, 1.0, 2.5, 2); rear.position.copy(HOME).add(new THREE.Vector3(0, 0.45, -0.6)); scene.add(rear);
+
+// ---- the bird: hover spots, wingbeat, ghosts over the shutter
+const HZ = 53, HOVER = 2.4, DART = 0.55, SHUTTER = 1 / 60;
+const SPOTS = [[0, 0, 0], [0.28, 0.12, -0.08], [-0.25, 0.18, 0.04], [0.12, -0.08, 0.14], [-0.22, -0.04, -0.1]].map(s => new THREE.Vector3(...s).add(HOME));
+const SWEEP = 60 * PI / 180, FEATHER = 43 * PI / 180, LIFT = 7 * PI / 180, DART_PITCH = -28 * PI / 180;
+const GHOSTS = matchMedia('(pointer:coarse)').matches ? 4 : 6;
+const smooth = u => {u = Math.min(1, Math.max(0, u)); return u * u * (3 - 2 * u)};
+const lerpAngle = (a, b, w) => a + ((((b - a + PI) % TAU) + TAU) % TAU - PI) * w;
+const heading = d => Math.atan2(-d.z, d.x);
+const Y = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+
+let bird = null;
+
+function setup(gltf) {
+  const model = gltf.scene;
+  const holder = new THREE.Group();
+  holder.add(model);
+  scene.add(holder);
+  model.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(model);
+  const centre = bounds.getCenter(new THREE.Vector3());
+  const nodes = [];
+  // three.js writes spaces in node names as underscores
+  model.traverse(o => { if (o.isMesh) { o.userData.label = o.name.replace(/_/g, ' '); nodes.push(o) } });
+  const centreOf = list => { const b = new THREE.Box3(); list.forEach(o => b.expandByObject(o)); return b.getCenter(new THREE.Vector3()) };
+  const bill = nodes.filter(o => /bill|mandible/i.test(o.userData.label));
+  const toBill = centreOf(bill).sub(centre);
+  const forward = Math.abs(toBill.x) > Math.abs(toBill.z) ? new THREE.Vector3(Math.sign(toBill.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(toBill.z));
+  const right = forward.clone().cross(Y);
+  const base = new THREE.Quaternion().setFromUnitVectors(forward, X);
+  const alpha = Math.min(1, 1.7 / GHOSTS);
+  const wings = [];
+  for (const [side, name] of [[-1, 'Left '], [1, 'Right ']]) {
+    const parts = nodes.filter(o => o.userData.label.startsWith(name) && !/eye/i.test(o.userData.label));
+    const edge = parts.find(o => /leading edge|arm/.test(o.userData.label)) || parts[0];
+    const e = new THREE.Box3().setFromObject(edge);
+    const mid = e.getCenter(new THREE.Vector3()), half = e.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const inward = right.clone().multiplyScalar(-side);
+    const reach = Math.abs(inward.x) * half.x + Math.abs(inward.y) * half.y + Math.abs(inward.z) * half.z;
+    const shoulder = mid.add(inward.multiplyScalar(reach));
+    const copies = [];
+    for (const part of parts) {
+      for (let k = 0; k < GHOSTS; k++) {
+        const m = k === 0 ? part : part.clone();
+        m.material = part.material.clone();
+        m.material.transparent = true; m.material.opacity = alpha; m.material.depthWrite = false;
+        if (k) part.parent.add(m);
+        copies.push([k, m]);
+      }
+    }
+    wings.push({side, shoulder, copies});
+  }
+  bird = {holder, centre, base, wings};
+}
+
+function flight(t, eye) {
+  const cycle = HOVER + DART, n = Math.floor(t / cycle), local = t - n * cycle;
+  const spot = i => SPOTS[((i % SPOTS.length) + SPOTS.length) % SPOTS.length];
+  const from = spot(n), to = spot(n + 1), before = spot(n - 1);
+  const drift = new THREE.Vector3(Math.sin(t * 1.3) * 0.008, Math.sin(t * 1.9) * 0.006, Math.cos(t * 1.1) * 0.007);
+  let pos, dart = 0;
+  if (local < HOVER) pos = from.clone().add(drift);
+  else {
+    const u = (local - HOVER) / DART;
+    dart = Math.sin(PI * u);
+    pos = from.clone().lerp(to, smooth(u)).add(new THREE.Vector3(0, dart * 0.05, 0)).addScaledVector(drift, 1 - dart);
+  }
+  const look = heading(eye.clone().sub(pos));
+  let yaw;
+  if (local < HOVER) {
+    const y = lerpAngle(look, heading(to.clone().sub(from)), smooth((local - (HOVER - 0.35)) / 0.35));
+    yaw = lerpAngle(y, heading(from.clone().sub(before)), 1 - smooth(local / 0.5));
+  } else yaw = heading(to.clone().sub(from));
+  return {pos, yaw, pitch: DART_PITCH * dart, dart};
+}
+
+const qa = (axis, a) => new THREE.Quaternion().setFromAxisAngle(axis, a);
+function pose(t, eye) {
+  const p = flight(t, eye);
+  const rot = qa(Y, p.yaw).multiply(qa(Z, p.pitch)).multiply(bird.base);
+  bird.holder.quaternion.copy(rot);
+  bird.holder.position.copy(p.pos).sub(bird.centre.clone().applyQuaternion(rot));
+  const body = qa(Z, -p.pitch), up = Y.clone().applyQuaternion(body), level = X.clone().applyQuaternion(body);
+  const inv = bird.base.clone().invert();
+  for (let k = 0; k < GHOSTS; k++) {
+    const phase = TAU * HZ * (t + (GHOSTS > 1 ? (k / (GHOSTS - 1) - 0.5) * SHUTTER : 0));
+    const v = -Math.sin(phase);
+    const feather = FEATHER * Math.tanh(2.5 * v) / Math.tanh(2.5);
+    const lift = LIFT * Math.sin(2 * phase);
+    for (const w of bird.wings) {
+      const q = qa(up, w.side * SWEEP * Math.cos(phase)).multiply(qa(level, -w.side * lift)).multiply(qa(Z, feather - p.pitch));
+      const qm = inv.clone().multiply(q).multiply(bird.base);
+      const at = w.shoulder.clone().sub(w.shoulder.clone().applyQuaternion(qm));
+      for (const [kk, m] of w.copies) if (kk === k) { m.quaternion.copy(qm); m.position.copy(at) }
+    }
+  }
+  return p;
+}
+
+// ---- the hum: two seconds of wingbeat (106 cycles at 53 Hz) looped, pitched up when darting
+let audio = null;
+function startSound() {
+  if (audio) return;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const rate = ctx.sampleRate, len = Math.round(rate * 2), buf = ctx.createBuffer(1, len, rate), d = buf.getChannelData(0);
+  const harm = [0.35, 1, 0.7, 0.55, 0.4, 0.3, 0.22, 0.16, 0.12, 0.09];
+  let seed = 0x9e3779b9;
+  for (let i = 0; i < len; i++) {
+    const a = TAU * 106 * i / len;
+    let s = 0;
+    harm.forEach((w, n) => { s += w * Math.sin((n + 1) * a + (n + 1) * (n + 1) * 0.7) });
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    s += 0.5 * ((seed >>> 0) / 4294967295 * 2 - 1) * Math.pow(0.5 + 0.5 * Math.cos(2 * a), 3);
+    d[i] = s / 3.2;
+  }
+  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+  const gain = ctx.createGain(); gain.gain.value = 0;
+  const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  src.connect(gain); (pan ? gain.connect(pan) && pan : gain).connect(ctx.destination);
+  src.start();
+  audio = {ctx, src, gain, pan};
+}
+
+// ---- walking
+const me = {pos: START.clone(), yaw: 0, pitch: 0};
+const keys = new Set();
+addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'KeyR') { me.pos.copy(START); me.yaw = 0; me.pitch = 0 } });
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+const look = (dx, dy) => { me.yaw -= dx * 0.004; me.pitch = Math.max(-1.3, Math.min(1.3, me.pitch - dy * 0.004)) };
+let drag = null;
+const cv = renderer.domElement;
+cv.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId) } });
+cv.addEventListener('pointermove', e => { if (drag && e.pointerType === 'mouse') { look(e.clientX - drag[0], e.clientY - drag[1]); drag = [e.clientX, e.clientY] } });
+cv.addEventListener('pointerup', () => drag = null);
+cv.addEventListener('wheel', e => { e.preventDefault(); look(e.deltaX, e.deltaY) }, {passive: false});
+// touch: the stick walks, a finger elsewhere looks
+const stick = {id: null, x: 0, y: 0, ox: 0, oy: 0}, lookTouch = {id: null, x: 0, y: 0};
+const knob = $('stick').querySelector('i');
+addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    const r = $('stick').getBoundingClientRect();
+    if (stick.id === null && t.clientX < r.right + 40 && t.clientY > r.top - 40) Object.assign(stick, {id: t.identifier, ox: t.clientX, oy: t.clientY, x: 0, y: 0});
+    else if (lookTouch.id === null) Object.assign(lookTouch, {id: t.identifier, x: t.clientX, y: t.clientY});
+  }
+}, {passive: true});
+addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === stick.id) {
+      stick.x = Math.max(-1, Math.min(1, (t.clientX - stick.ox) / 50)); stick.y = Math.max(-1, Math.min(1, (t.clientY - stick.oy) / 50));
+      knob.style.transform = `translate(${stick.x * 40}px,${stick.y * 40}px)`;
+    } else if (t.identifier === lookTouch.id) { look((t.clientX - lookTouch.x) * 1.4, (t.clientY - lookTouch.y) * 1.4); lookTouch.x = t.clientX; lookTouch.y = t.clientY }
+  }
+}, {passive: true});
+const endTouch = e => { for (const t of e.changedTouches) { if (t.identifier === stick.id) { stick.id = null; stick.x = stick.y = 0; knob.style.transform = '' } if (t.identifier === lookTouch.id) lookTouch.id = null } };
+addEventListener('touchend', endTouch); addEventListener('touchcancel', endTouch);
+
+function step(dt) {
+  const k = c => keys.has(c);
+  if (k('ArrowLeft')) me.yaw += 1.5 * dt;
+  if (k('ArrowRight')) me.yaw -= 1.5 * dt;
+  let f = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0) - stick.y;
+  let s = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0) + stick.x;
+  const speed = k('ShiftLeft') || k('ShiftRight') ? 4.5 : 1.6;
+  const len = Math.hypot(f, s); if (len > 1) { f /= len; s /= len }
+  const fw = new THREE.Vector3(-Math.sin(me.yaw), 0, -Math.cos(me.yaw)), rt = new THREE.Vector3(Math.cos(me.yaw), 0, -Math.sin(me.yaw));
+  me.pos.addScaledVector(fw, f * speed * dt).addScaledVector(rt, s * speed * dt);
+  me.pos.x = Math.max(-W / 2 + 0.35, Math.min(W / 2 - 0.35, me.pos.x));
+  me.pos.z = Math.max(-D / 2 + 0.35, Math.min(D / 2 - 0.35, me.pos.z));
+  camera.position.copy(me.pos);
+  camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+  return rt;
+}
+
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix() }
+addEventListener('resize', resize); resize();
+
+const clock = new THREE.Clock();
+let t = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  t += dt;
+  const right = step(dt);
+  if (bird) {
+    const p = pose(t, camera.position);
+    if (audio) {
+      const to = p.pos.clone().sub(camera.position), d = Math.max(0.15, to.length());
+      const now = audio.ctx.currentTime;
+      audio.gain.gain.setTargetAtTime(0.6 * Math.min(1, 0.3 / d) * (1 + 0.4 * p.dart), now, 0.03);
+      audio.src.playbackRate.setTargetAtTime(1 + 0.1 * p.dart, now, 0.03);
+      if (audio.pan) audio.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, to.divideScalar(d).dot(right))), now, 0.03);
+    }
+  }
+  renderer.render(scene, camera);
+});
+
+// ---- load with progress, then the gate opens
+async function load() {
+  const res = await fetch('hummingbird.glb');
+  if (!res.ok) throw new Error('hummingbird.glb: ' + res.status);
+  const total = +res.headers.get('Content-Length') || 15100000;
+  const reader = res.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length;
+    $('bar').firstElementChild.style.width = Math.min(100, got / total * 100) + '%';
+    $('go').textContent = `Loading the bird… ${(got / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB`;
+  }
+  const bytes = new Uint8Array(got); let o = 0; for (const c of chunks) { bytes.set(c, o); o += c.length }
+  const gltf = await new GLTFLoader().parseAsync(bytes.buffer, '');
+  setup(gltf);
+  $('go').disabled = false; $('go').textContent = 'Enter the room';
+}
+load().catch(e => { $('go').textContent = 'The bird did not load'; console.error(e) });
+
+$('go').addEventListener('click', () => {
+  $('gate').hidden = true; $('gate').style.display = 'none';
+  try { startSound() } catch (e) { console.error(e) }
+  $('sound').hidden = false; $('sound').textContent = 'Sound off';
+  cv.focus();
+});
+$('sound').addEventListener('click', () => {
+  try {
+    if (!audio) startSound();
+    if (audio.ctx.state === 'running') { audio.ctx.suspend(); $('sound').textContent = 'Sound on' }
+    else { audio.ctx.resume(); $('sound').textContent = 'Sound off' }
+  } catch (e) { console.error(e) }
+});
+}
+</script>
+</body>
+</html>
